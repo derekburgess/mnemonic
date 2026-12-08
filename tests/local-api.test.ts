@@ -11,7 +11,7 @@ test("fresh local-only setup delivers outputs and actionable node errors through
   const dir = await mkdtemp(path.join(tmpdir(), "mnemonic-local-api-"));
   await mkdir(path.join(dir, "local-model"));
   await copyFile(path.join(root, "tests/fixtures/local-worker.py"), path.join(dir, "local-model/worker.py"));
-  for (const file of ["Dockerfile", "requirements.txt"]) await copyFile(path.join(root, "local-model", file), path.join(dir, "local-model", file));
+  for (const file of ["Dockerfile", "Dockerfile.download", "requirements.txt"]) await copyFile(path.join(root, "local-model", file), path.join(dir, "local-model", file));
   await symlink(path.join(root, "server"), path.join(dir, "server"));
   await symlink(path.join(root, "sandbox"), path.join(dir, "sandbox"));
   await writeFile(path.join(dir, "docker"), `#!/usr/bin/env python3
@@ -51,7 +51,10 @@ elif sys.argv[1] == 'version':
       if (library.models.some((m: any) => m.model === model && m.status === "Downloaded")) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    assert.equal((await post("/api/run", { provider: "huggingface", model, sandbox: false, sandboxConfig: JSON.stringify({ sandbox: { memory: "3g", cpus: 1 } }), input: "Hello", effort: "off", timeoutSec: 5,
+    const prompt = model === "test"
+      ? { input: "", files: [{ name: "sketch.png", mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAARUlEQVR4nO3OsQEAEADAMPz/M7slI0NzQeYef1mvA7dCUkgKSSEpJIWkkBSSQlJICkkhKSSFpJAUkkJSSApJISkkhaSQHEnhAV+0eRpfAAAAAElFTkSuQmCC" }] }
+      : { input: "Hello" };
+    assert.equal((await post("/api/run", { provider: "huggingface", model, sandbox: false, sandboxConfig: JSON.stringify({ sandbox: { memory: "3g", cpus: 1 } }), ...prompt, effort: "off", timeoutSec: 5,
       trace: { runId: "local", execId: model, nodeId: "step" } })).status, 202);
     let result;
     for (let i = 0; i < 150; i++) {
@@ -65,6 +68,8 @@ elif sys.argv[1] == 'version':
   }
   assert.ok((await readFile(path.join(dir, "docker-runs"), "utf8")).includes("run"), "local execution must enter Docker even when sandbox:false is submitted");
   const { steps } = await (await fetch(`${base}/api/trace/runs/local`)).json();
+  const imageRound = steps.find((step: { execId: string }) => step.execId === "test").rounds[0];
+  assert.deepEqual(imageRound.request.messages.at(-1).content.map((part: { type: string }) => part.type), ["image_url"]);
   for (const step of steps) assert.ok(step.events.some((e: { kind: string }) => e.kind === "local.unloaded"));
   assert.equal((await (await fetch(`${base}/api/local-model/status`)).json()).activity, null);
   const launches = (await readFile(path.join(dir, "docker-runs"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));

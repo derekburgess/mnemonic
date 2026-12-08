@@ -14,8 +14,6 @@ RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 # absent: the container has no database, no port and no way to reach either.
 COPY server/providers.ts server/tools.ts server/links.ts server/workspace.ts server/runner.ts server/events.ts server/execution.ts ./server/
 
-# Read by tools.ts, which rewrites a localhost MCP URL to reach the host rather than this
-# container's own loopback.
 ENV MNEMONIC_IN_SANDBOX=1
 
 # node's own user, so nothing in here runs as root.

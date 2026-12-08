@@ -87,3 +87,17 @@ test("workspace stages remain in activity even when a poll includes completion",
   const unchanged = applyExecutionProgress(initialExecutionStates(execution), batch([entry("workspace.changes_saved", { proposalId: null })]));
   assert.equal(unchanged.a.message, "No workspace file changes");
 });
+
+test("worker token counts advance after image setup and survive a delayed preparation event", () => {
+  let states = initialExecutionStates(execution);
+  const tick = (generatedTokens: number) => entry("local.generating", {
+    resources: { device: "cpu", generatedTokens, maxTokens: 1024 },
+  });
+  states = applyExecutionProgress(states, batch([entry("container.lifecycle", { message: "Preparing sandbox image" })]));
+  states = applyExecutionProgress(states, batch([tick(0), tick(9), entry("container.lifecycle", { message: "Preparing sandbox image" })]));
+  assert.equal(summarizeExecution(states).message, "Generating response on CPU · 9/1024 tokens");
+  assert.equal(states.a.history?.filter(e => e.kind === "local.generating").length, 1);
+  states = applyExecutionProgress(states, batch([], [{ execId: "a", status: "interrupted", error: "Proxy restarted", finishedMs: 3000 }]));
+  assert.equal(summarizeExecution(states).active, false);
+  assert.equal(summarizeExecution(states).message, "Failed: Proxy restarted");
+});

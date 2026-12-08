@@ -27,7 +27,7 @@ import {
   type IsValidConnection,
 } from "@xyflow/react";
 
-import { clearCanvasTraces, exportCanvasTraces, fetchSettings, fetchModels, importCanvasTraces, readWorkspaceFile, runStep, toolSpec, waitForExecution, cancelExecution, type TraceArchive, type TraceStep, type Provider, type PlatformSettings } from "./api";
+import { clearCanvasTraces, exportCanvasTraces, fetchSettings, fetchModelCatalog, importCanvasTraces, readWorkspaceFile, runStep, toolSpec, waitForExecution, cancelExecution, type TraceArchive, type TraceStep, type Provider, type PlatformSettings } from "./api";
 import { LEGACY_CANVAS_ID, newCanvasId, validCanvasId } from "./canvasIdentity";
 import { Icon } from "./icons";
 import { DEFAULT_LOOP_LIMIT, normalizeLoopLimit } from "./loop";
@@ -289,6 +289,7 @@ function Canvas() {
   }, [setEdges]);
   const [providerSettings, setProviderSettings] = useState<PlatformSettings | null>(null);
   const [providerModels, setProviderModels] = useState<Partial<Record<Provider, string[]>>>({});
+  const [providerModelNames, setProviderModelNames] = useState<Partial<Record<Provider, Record<string, string>>>>({});
   const [providersReady, setProvidersReady] = useState(false);
   const defaultProvider = providerSettings?.provider ?? "openai";
   const providerRefresh = useRef(0);
@@ -297,9 +298,12 @@ function Canvas() {
     const revision = ++providerRefresh.current;
     const configs = settings.providers?.filter((provider) => provider.configured) ?? [settings];
     const models = await Promise.all(configs.map(async (config) =>
-      [config.provider, await fetchModels(config.provider)] as const));
+      [config.provider, await fetchModelCatalog(config.provider)] as const));
     if (revision !== providerRefresh.current) return;
-    setProviderModels(Object.fromEntries(models));
+    setProviderModels(Object.fromEntries(models.map(([provider, catalog]) => [provider, catalog.models])));
+    setProviderModelNames(Object.fromEntries(models.map(([provider, catalog]) => [provider, catalog.modelNames ?? {}])));
+    const error = models.find(([provider, catalog]) => provider === "anthropic" && catalog.error)?.[1].error;
+    if (error) setNotice(error);
     setProvidersReady(true);
   }, []);
   const [stepped, setStepped] = useState<string[]>([]);
@@ -486,7 +490,7 @@ function Canvas() {
       const inherited = resolveInheritedInput(id, working.nodes, working.edges);
       const context = inherited.context;
       const input = composePrompt(context, "");
-      if (!input.trim()) {
+      if (!input.trim() && !inherited.files.some((file) => file.mime.startsWith("image/") && file.dataUrl)) {
         const next = patchStatus(working, id, { status: "error", error: "This inference has no connected input context.", lastExecution: undefined });
         publish(next);
         return next;
@@ -947,8 +951,8 @@ function Canvas() {
   }, [nodes, edges]);
 
   const actions = useMemo(
-    () => ({ activeNodeIds, stopNode, openWorkspaceChanges, openWorkspaceFile, openSandboxConfig, providerModels, providerSettings, defaultProvider, currentId, workspaceCounts, updateInput, setLoop, updateContext, updateOutput, updateComment, updateWorkspaceFile, updateEdgeRoute, runOne, removeNode }),
-    [activeNodeIds, stopNode, openWorkspaceChanges, openWorkspaceFile, openSandboxConfig, providerModels, providerSettings, defaultProvider, currentId, workspaceCounts, updateInput, setLoop, updateContext, updateOutput, updateComment, updateWorkspaceFile, updateEdgeRoute, runOne, removeNode],
+    () => ({ activeNodeIds, stopNode, openWorkspaceChanges, openWorkspaceFile, openSandboxConfig, providerModels, providerModelNames, providerSettings, defaultProvider, currentId, workspaceCounts, updateInput, setLoop, updateContext, updateOutput, updateComment, updateWorkspaceFile, updateEdgeRoute, runOne, removeNode }),
+    [activeNodeIds, stopNode, openWorkspaceChanges, openWorkspaceFile, openSandboxConfig, providerModels, providerModelNames, providerSettings, defaultProvider, currentId, workspaceCounts, updateInput, setLoop, updateContext, updateOutput, updateComment, updateWorkspaceFile, updateEdgeRoute, runOne, removeNode],
   );
 
   return (

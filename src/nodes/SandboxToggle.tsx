@@ -11,7 +11,7 @@ import { fetchSandboxStatus, type SandboxStatus } from "../api";
 let asked: Promise<SandboxStatus> | null = null;
 const sandboxStatus = () => (asked ??= fetchSandboxStatus().finally(() => { asked = null; }));
 
-export function SandboxToggle({ onConfigure, on, onChange, required = false }: { onConfigure: () => void; on: boolean; required?: boolean; onChange: (v: boolean) => void }) {
+export function SandboxToggle({ onConfigure, on, onChange, required = false, unavailable = false }: { onConfigure: () => void; on: boolean; required?: boolean; unavailable?: boolean; onChange: (v: boolean) => void }) {
   const [status, setStatus] = useState<SandboxStatus | null>(null);
 
   useEffect(() => {
@@ -39,7 +39,7 @@ export function SandboxToggle({ onConfigure, on, onChange, required = false }: {
               <input
                 type="checkbox"
                 checked={on}
-                disabled={locked}
+                disabled={locked || (unavailable && !on)}
                 onChange={(e) => onChange(e.target.checked)}
               />
               <span className="track" aria-hidden="true" />

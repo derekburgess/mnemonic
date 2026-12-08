@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { prepareModelContainer, removeModelContainer, inspectModelContainer } from "./localModelContainer.js";
+import { cachedModelFormat } from "./modelCache.js";
 import { event, redactText, type EmitEvent } from "./events.js";
 
 export type LocalActivity = { phase: string; model: string; nodeId?: string; downloaded?: number; total?: number; message?: string; queued: number };
@@ -62,7 +63,8 @@ export async function withLocalModel<T>(options: {
     mkdirSync(path.resolve("data/models"), { recursive: true });
     const transport = options.testWorker
       ? { command: options.testWorker.command, args: ["-u", options.testWorker.script], cache: path.resolve("data/models") }
-      : await prepareModelContainer(options.signal, options.emit, (phase) => update({ phase }), options.mode === "download", options.useGpu, options.sandboxConfig);
+      : await prepareModelContainer(options.signal, options.emit, (phase) => update({ phase }), options.mode === "download", options.useGpu, options.sandboxConfig,
+          options.mode === "download" ? undefined : cachedModelFormat(options.model));
     if ("name" in transport) containerName = transport.name;
     child = spawn(transport.command, transport.args, { stdio: ["pipe", "pipe", "pipe"] });
     const worker = child;

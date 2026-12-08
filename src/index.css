@@ -621,12 +621,14 @@ textarea.text { font-family: inherit; resize: both; }
 }
 
 .node.input .add-tool,
+.node.input .mcp-list-tools,
 .node.input .sandbox-config-open {
   color: var(--input-blue);
   background: var(--input-field);
   border-color: var(--input-line);
 }
 .node.input .add-tool:hover:not(:disabled),
+.node.input .mcp-list-tools:hover:not(:disabled),
 .node.input .sandbox-config-open:hover:not(:disabled) {
   color: var(--input-text);
   background: color-mix(in srgb, var(--input-blue) 18%, var(--input-field));
@@ -1283,7 +1285,7 @@ textarea.text { font-family: inherit; resize: both; }
   overflow-wrap: anywhere;
 }
 .pick input { flex: none; margin-top: 3px; }
-.pick input { accent-color: var(--tool); }
+.pick input { accent-color: var(--input-blue); }
 
 .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--field-font); }
 
@@ -1746,3 +1748,7 @@ body.resizing-col { cursor: col-resize; user-select: none; }
 .loop-limit .line { width: 54px; padding: 3px 5px; }
 .loop-limit .line:disabled { opacity: 0.45; cursor: not-allowed; }
 .loop-output-mode { width: 100%; }
+
+.claude-settings-actions { margin: 12px 0; flex-wrap: wrap; }
+
+.claude-login-terminal { height: 320px; min-width: 0; margin-top: 12px; padding: 8px; background: #15171b; border-radius: 6px; overflow: hidden; }

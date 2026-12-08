@@ -168,7 +168,7 @@ export function ToolEditor({
           />
         </label>
 
-        <button className="nodrag" onClick={loadMcpTools} disabled={loading || !tool.serverUrl}>
+        <button className="mcp-list-tools nodrag" onClick={loadMcpTools} disabled={loading || !tool.serverUrl}>
           <Icon name="gear" /> {loading ? "Connecting…" : mcpTools ? "Refresh tools" : "List tools"}
         </button>
 

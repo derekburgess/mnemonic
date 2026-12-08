@@ -5,6 +5,7 @@ export type GraphActions = {
   openWorkspaceChanges: (id: string) => void;
   openSandboxConfig: (id: string) => void;
   providerModels: Partial<Record<import("../api").Provider, string[]>>;
+  providerModelNames: Partial<Record<import("../api").Provider, Record<string, string>>>;
   providerSettings: import("../api").PlatformSettings | null;
   defaultProvider: import("../api").Provider;
   /** The step Next would run, highlighted on the canvas. */

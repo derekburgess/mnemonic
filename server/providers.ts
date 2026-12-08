@@ -205,7 +205,7 @@ export async function runResponses(args: RunArgs): Promise<RunResult> {
   const userContent =
     attached.length || linkedMedia.length
       ? [
-          { type: "input_text", text },
+          ...(text ? [{ type: "input_text", text }] : []),
           ...attached.map((f) =>
             isImage(f)
               ? { type: "input_image", image_url: f.dataUrl, detail: "auto" }
@@ -337,7 +337,7 @@ export async function runChat(args: RunArgs): Promise<RunResult> {
   const userContent =
     attached.length || linkedImages.length
       ? [
-          { type: "text", text },
+          ...(text ? [{ type: "text", text }] : []),
           ...attached.map((f) =>
             isImage(f)
               ? { type: "image_url", image_url: { url: f.dataUrl } }

@@ -6,8 +6,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { TIMEOUT_MESSAGE, waitForSignal } from "./execution.js";
+import { ExecutionBudget, TIMEOUT_MESSAGE, waitForSignal } from "./execution.js";
 import type { Job, JobResult } from "./runner.js";
+import { createInterface } from "node:readline";
+import { buildTools, type ToolSpec } from "./tools.js";
 import { workspaceNames } from "./workspace.js";
 import { containerLogger, type ContainerTrace } from "./containerTrace.js";
 
@@ -227,6 +229,16 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+/** Docker cannot dial a service bound only to the backend machine’s loopback. */
+function isHostMcp(tool: ToolSpec) {
+  if (tool.kind !== "mcp") return false;
+  try {
+    const url = new URL(tool.serverUrl);
+    return ["http:", "https:"].includes(url.protocol) &&
+      (["localhost", "localhost.", "[::1]", "0.0.0.0", "[::]"].includes(url.hostname) || /^127\.\d+\.\d+\.\d+$/.test(url.hostname));
+  } catch { return false; }
+}
+
 /**
  * Sends one job through a container and returns what it answered.
  *
@@ -242,6 +254,7 @@ export async function runInSandbox(
   let containerName: string | undefined;
   let copies: Awaited<ReturnType<typeof prepareWorkspaceCopies>> | undefined;
   let completed: SandboxRun | undefined;
+  let mcpBudget: ExecutionBudget | undefined;
   try {
     opts.signal?.throwIfAborted();
     const config = runtimeSandboxConfig(opts.sandboxConfig).sandbox;
@@ -262,14 +275,23 @@ export async function runInSandbox(
     // Named so it can be removed by name from any teardown path, including one where the client
     // that started it is already dead.
     const name = `mnemonic-step-${randomUUID().slice(0, 12)}`;
-    containerName = name;
-    log.trace.name = name;
 
     if (mounts.length) {
       opts.onEvent?.(event("proxy", "workspace.copying", { count: mounts.length }));
       copies = await prepareWorkspaceCopies(mounts, opts.signal, opts.onEvent);
       opts.onEvent?.(event("proxy", "workspace.copied", { count: mounts.length, skipped: copies.skipped, excluded: ".git, app data, links and special files" }));
     }
+    const activeTools = (job.tools ?? []).filter(tool => tool.enabled !== false);
+    const hostSpecs = activeTools.filter(isHostMcp);
+    let hostMcp: Awaited<ReturnType<typeof buildTools>> | undefined;
+    if (hostSpecs.length) {
+      if (config.network === "none") throw new Error("Local MCP tools require the sandbox bridge network. Enable it or disable the local MCP tool.");
+      mcpBudget = new ExecutionBudget(opts.timeoutSec, opts.signal, job.deadlineMs);
+      // Only MCP definitions selected for this node can enter the host dispatch table.
+      hostMcp = await mcpBudget.wait(buildTools(hostSpecs, [], opts.onEvent, mcpBudget));
+    }
+    const runnerJob: Job = { ...job, tools: activeTools.filter(tool => !isHostMcp(tool)),
+      hostMcpTools: hostMcp?.tools as Job["hostMcpTools"] };
     const args = [
       "run",
       "--interactive",
@@ -285,6 +307,8 @@ export async function runInSandbox(
       tag,
     ];
 
+    containerName = name;
+    log.trace.name = name;
     live.add(name);
     log.event("Starting container");
     opts.onEvent?.(event("proxy", "container.starting", { name, image: tag, limits }));
@@ -295,7 +319,23 @@ export async function runInSandbox(
       let timedOut = false;
       child.stdout.setEncoding("utf8");
       child.stderr.setEncoding("utf8");
-      child.stdout.on("data", (d) => (stdout += d));
+      if (hostMcp) {
+        const { dispatch } = hostMcp;
+        const output = createInterface({ input: child.stdout, crlfDelay: Infinity });
+        output.on("line", line => {
+          if (!line.startsWith("\x1e")) { stdout += line; return; }
+          const reply = async () => {
+            const { name, args, context } = JSON.parse(line.slice(1));
+            if (typeof name !== "string" || typeof args !== "string") throw new Error("Invalid host MCP tool request.");
+            return dispatch(name, args, context);
+          };
+          void reply().catch(err => JSON.stringify({ error: (err as Error).message })).then(result => {
+            if (child.stdin.writable) child.stdin.write(JSON.stringify(result) + "\n");
+          });
+        });
+      } else {
+        child.stdout.on("data", (d) => (stdout += d));
+      }
       let pending = "";
       let liveLogs = "";
       let loggedChars = 0;
@@ -394,7 +434,8 @@ export async function runInSandbox(
         }
       });
 
-      child.stdin.end(JSON.stringify(job));
+      if (hostMcp) child.stdin.write(JSON.stringify(runnerJob) + "\n");
+      else child.stdin.end(JSON.stringify(runnerJob));
     });
     return completed;
   } catch (err) {
@@ -403,6 +444,7 @@ export async function runInSandbox(
     log.event(`Container run failed: ${e.message}`);
     throw err;
   } finally {
+    await mcpBudget?.dispose();
     // Belt and braces: `--rm` has usually done this already, and a no-op removal is cheap next
     // to a container left holding a mount.
     if (containerName) {

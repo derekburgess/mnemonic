@@ -3,9 +3,24 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildTools } from "../server/tools.js";
+import { buildTools, formatFreecadPage } from "../server/tools.js";
 import { describeWorkspaces, readWorkspaceFile } from "../server/workspace.js";
 import { toolSpec } from "../src/api.js";
+
+test("FreeCAD pages surface Python errors and preserve output, warnings and paging", () => {
+  const page = (rows: unknown[], extra = {}) => [{ type: "text", text: JSON.stringify({
+    has_more: false, page_no: 0, job_token: "example", page: rows, ...extra,
+  }) }];
+  const output = [{ stream: "stdout", text: "created Body\n" }, { stream: "stderr",
+    text: "\nTraceback (most recent call last):\n  File \"<string>\", line 2\nNameError: name 'Vector' is not defined\n" }];
+  const failed = JSON.parse(formatFreecadPage(page(output), false)!);
+  assert.equal(failed.error, "NameError: name 'Vector' is not defined");
+  assert.deepEqual(failed.page, output);
+  const pending = page([{ stream: "stderr", text: "Warning: deprecated\n" }], { has_more: true });
+  assert.deepEqual(JSON.parse(formatFreecadPage(pending, false)!), JSON.parse(pending[0].text));
+  assert.equal(JSON.parse(formatFreecadPage(page([], { error: "declined" }), true)!).isError, true);
+  assert.equal(formatFreecadPage([{ type: "text", text: "plain text" }], false), undefined);
+});
 
 test("disabled tools are neither advertised nor dispatched, and MCP is never contacted", async () => {
   const { tools, dispatch } = await buildTools([

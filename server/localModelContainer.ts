@@ -37,7 +37,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-export async function prepareModelContainer(signal: AbortSignal, emit: EmitEvent, phase: (name: string) => void, downloading = false, useGpu = false, sandboxConfig?: string) {
+export async function prepareModelContainer(signal: AbortSignal, emit: EmitEvent, phase: (name: string) => void, downloading = false, useGpu = false, sandboxConfig?: string, format: "transformers" | "gguf" = "transformers") {
   const config = runtimeSandboxConfig(downloading ? undefined : sandboxConfig).localModel;
   await docker(["info", "--format", "{{json .Runtimes}}"], signal)
     .catch(() => { throw new Error("Local models require a running Docker daemon. Start Docker and retry."); });
@@ -45,8 +45,18 @@ export async function prepareModelContainer(signal: AbortSignal, emit: EmitEvent
   await sweepLocalModels();
   // Downloading only populates the cache; GPU access is an explicit inference setting.
   const gpu = !downloading && useGpu;
+  const dockerfile = downloading ? "Dockerfile.download" : format === "gguf" ? "Dockerfile.gguf" : "Dockerfile";
+  const sources = [dockerfile, "worker.py"];
+  const buildArgs: string[] = [];
+  if (!downloading && format === "gguf") {
+    sources.push("gguf_runtime.py");
+    buildArgs.push("--build-arg", `DEVICE=${gpu ? "cuda" : "cpu"}`);
+  } else if (!downloading) {
+    sources.push("requirements.txt");
+    buildArgs.push("--build-arg", `TORCH_INDEX=https://download.pytorch.org/whl/${gpu ? "cu126" : "cpu"}`);
+  }
   const hash = createHash("sha256").update(gpu ? "cuda" : "cpu");
-  for (const file of ["Dockerfile", "requirements.txt", "worker.py"]) hash.update(readFileSync(path.join(root, file)));
+  for (const file of sources) hash.update(readFileSync(path.join(root, file)));
   const image = `mnemonic-local-model:${hash.digest("hex").slice(0, 12)}`;
   try { await docker(["image", "inspect", image], signal); }
   catch {
@@ -54,8 +64,7 @@ export async function prepareModelContainer(signal: AbortSignal, emit: EmitEvent
     phase("Building runtime");
     emit(event("proxy", "local.image_build_started", { image, device: gpu ? "cuda" : "cpu" }));
     await new Promise<void>((resolve, reject) => {
-      const build = spawn("docker", ["build", "-t", image, "--build-arg",
-        `TORCH_INDEX=https://download.pytorch.org/whl/${gpu ? "cu126" : "cpu"}`, root], { signal, stdio: ["ignore", "pipe", "pipe"] });
+      const build = spawn("docker", ["build", "-t", image, "-f", path.join(root, dockerfile), ...buildArgs, root], { signal, stdio: ["ignore", "pipe", "pipe"] });
       let output = "";
       const log = (chunk: Buffer) => { output = (output + chunk.toString()).slice(-8000); };
       build.stdout.on("data", log); build.stderr.on("data", log);

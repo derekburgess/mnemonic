@@ -39,7 +39,8 @@ const isTimeout = (message: string) => /timeout|timed out|deadline exceeded/i.te
 function applyEvent(state: ExecutionState, entry: TraceEvent): ExecutionState {
   if (state.outcome) return state;
   const detail = (entry.detail ?? {}) as Record<string, unknown>;
-  const set = (message: string, phase: Phase = "preparing") => ({ ...state, message, phase });
+  const set = (message: string, phase: Phase = "preparing") =>
+    phase === "preparing" && state.phase === "working" ? state : { ...state, message, phase };
   const generating = () => set(`Generating response${state.round ? ` · round ${state.round}` : ""}`, "working");
   switch (entry.kind) {
     case "execution.budget": {
@@ -81,6 +82,12 @@ function applyEvent(state: ExecutionState, entry: TraceEvent): ExecutionState {
       return { ...set(`Generating response${round ? ` · round ${round}` : ""}`, "working"), round };
     }
     case "local.running": return generating();
+    case "local.generating": {
+      const resources = detail.resources as { device?: string; generatedTokens?: number; maxTokens?: number } | undefined;
+      if (!resources || typeof resources.generatedTokens !== "number" || typeof resources.maxTokens !== "number") return generating();
+      const device = resources.device === "cpu" ? " on CPU" : ["cuda", "mps"].includes(resources.device ?? "") ? " on GPU" : "";
+      return set(`Generating response${device} · ${resources.generatedTokens}/${resources.maxTokens} tokens`, "working");
+    }
     case "tool.started": return set(`Running tool: ${typeof detail.name === "string" ? detail.name : "tool"}`, "working");
     case "runner.completed":
     case "container.exited":
@@ -118,7 +125,7 @@ export function applyExecutionProgress(states: ExecutionStates, progress: Execut
       if (updated.message !== previous.message) {
         const history = [...(previous.history ?? [])];
         // Keep one current counter per copy stage, rather than a row for every progress tick.
-        if (entry.kind === "workspace.copy_progress" && history.at(-1)?.kind === entry.kind) history.pop();
+        if ((entry.kind === "workspace.copy_progress" || entry.kind === "local.generating") && history.at(-1)?.kind === entry.kind) history.pop();
         history.push({ message: updated.message, at: entry.at, kind: entry.kind });
         updated.history = history.slice(-60);
       }
@@ -127,7 +134,7 @@ export function applyExecutionProgress(states: ExecutionStates, progress: Execut
   }
   // Terminal rows are saved after cleanup. A completed model response alone is not completion.
   for (const step of progress.steps) {
-    if (!Object.hasOwn(next, step.execId) || !["ok", "error", "cancelled"].includes(step.status)) continue;
+    if (!Object.hasOwn(next, step.execId) || !["ok", "error", "cancelled", "interrupted"].includes(step.status)) continue;
     const cancelled = step.status === "cancelled" || step.error === "cancelled";
     next[step.execId] = { ...next[step.execId], finishedMs: step.finishedMs ?? Date.now(),
       outcome: cancelled ? "cancelled" : step.status === "ok" ? "completed" : "failed",

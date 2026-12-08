@@ -5,7 +5,7 @@ const DIR = path.resolve(process.cwd(), "data");
 const FILE = path.join(DIR, "settings.json");
 
 /** Which API surface to speak. Responses is OpenAI's own; chat is the universal one. */
-export type Provider = "openai" | "compatible" | "huggingface";
+export type Provider = "openai" | "compatible" | "huggingface" | "anthropic";
 
 export type Settings = {
   providers?: Partial<Record<Provider, { apiKey?: string; baseUrl?: string }>>;
@@ -65,6 +65,7 @@ export function writeSettings(next: Settings, selectProvider = true): Settings {
 /** The key in use, and where it came from. The panel takes precedence over the environment. */
 export function resolveCredentials(provider: Provider = readSettings().provider ?? "openai") {
   const settings = readSettings();
+  if (provider === "anthropic") return { apiKey: "", baseUrl: undefined, provider, source: "none" as const };
   const legacyProvider = settings.provider === "compatible" ? "compatible" : "openai";
   const config = settings.providers?.[provider] ?? (settings.providers ? {} :
     provider === "huggingface" ? { apiKey: settings.localApiKey, baseUrl: settings.localBaseUrl } :
@@ -78,14 +79,14 @@ export function resolveCredentials(provider: Provider = readSettings().provider 
   };
 }
 
-export const PROVIDERS: Provider[] = ["openai", "compatible", "huggingface"];
-export function publicSettings(provider: Provider = readSettings().provider ?? "openai") {
+export const PROVIDERS: Provider[] = ["openai", "compatible", "huggingface", "anthropic"];
+export function publicSettings(provider: Provider = readSettings().provider ?? "openai", claudeConnected = false) {
   const configurations = PROVIDERS.map((id) => {
     const credentials = resolveCredentials(id);
     return { provider: id, keySource: credentials.source, baseUrl: credentials.baseUrl ?? "",
       hasPanelKey: credentials.source === "panel",
       runLocally: id === "huggingface" && !!readSettings().runLocally,
-      configured: credentials.source !== "none" || (id === "huggingface" && !!readSettings().runLocally) ||
+      configured: id === "anthropic" ? claudeConnected : credentials.source !== "none" || (id === "huggingface" && !!readSettings().runLocally) ||
         (id !== "openai" && !!(readSettings().providers?.[id]?.baseUrl || (id === "huggingface" && readSettings().localBaseUrl))) };
   });
   return { ...configurations.find((config) => config.provider === provider)!, providers: configurations };

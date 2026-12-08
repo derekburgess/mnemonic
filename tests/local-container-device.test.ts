@@ -25,30 +25,37 @@ if sys.argv[1] == 'info':
       await removeModelContainer(transport.name);
     }
     process.env.MNEMONIC_MODEL_DEVICE = "cuda";
-    for (const useGpu of [undefined, false, true]) {
-      const transport = await prepareModelContainer(new AbortController().signal, () => {}, () => {}, false, useGpu, JSON.stringify({ localModel: { memory: "8g", cpus: 4 } }));
-      await removeModelContainer(transport.name);
+    const limits = JSON.stringify({ localModel: { memory: "8g", cpus: 4 } });
+    for (const format of ["transformers", "gguf"] as const) {
+      for (const useGpu of [undefined, false, true]) {
+        const transport = await prepareModelContainer(new AbortController().signal, () => {}, () => {}, false, useGpu, limits, format);
+        await removeModelContainer(transport.name);
+      }
     }
     const calls: string[][] = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     const creates = calls.filter((args) => args[0] === "create");
-    assert.equal(creates.length, 6);
+    assert.equal(creates.length, 9);
     for (const args of creates.slice(0, 3)) {
       assert.ok(!args.includes("--gpus"));
       assert.ok(!args.includes("--network=none"));
       assert.ok(args.some((arg) => arg.endsWith("target=/models")));
     }
     assert.equal(new Set(creates.slice(0, 3).map((args) => args.at(-1))).size, 1, "all downloads use the same CPU image");
-    assert.ok(!creates[3].includes("--gpus"), "inference defaults to CPU despite detected NVIDIA runtime");
-    assert.ok(!creates[4].includes("--gpus"), "GPU off overrides legacy CUDA environment setting");
+    for (const group of [creates.slice(3, 6), creates.slice(6, 9)]) {
+      assert.ok(!group[0].includes("--gpus"), "inference defaults to CPU");
+      assert.ok(!group[1].includes("--gpus"), "GPU off overrides legacy CUDA environment setting");
+      assert.ok(group[2].includes("--gpus"), "GPU on requests Docker GPU access");
+      assert.notEqual(group[0].at(-1), group[2].at(-1));
+    }
+    assert.notEqual(creates[3].at(-1), creates[6].at(-1), "GGUF uses a separate runtime");
     for (const args of creates.slice(3)) {
       assert.ok(args.includes("--memory=8g"));
       assert.ok(args.includes("--cpus=4"));
       assert.ok(args.includes("--network=none"));
       assert.ok(args.includes("--read-only"));
+      assert.ok(args.some((arg) => arg.endsWith("target=/models,readonly")));
       assert.ok(args.includes("--cap-drop=ALL"));
     }
-    assert.ok(creates[5].includes("--gpus"), "GPU on requests Docker GPU access");
-    assert.notEqual(creates[5].at(-1), creates[0].at(-1), "GPU inference uses the CUDA image");
   } finally {
     if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath;
     if (oldDevice === undefined) delete process.env.MNEMONIC_MODEL_DEVICE; else process.env.MNEMONIC_MODEL_DEVICE = oldDevice;

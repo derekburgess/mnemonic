@@ -6,14 +6,16 @@ import type { ContainerTrace } from "../server/containerTrace";
 
 const FALLBACK_MODELS = ["gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4o", "gpt-4o-mini"];
 
-export async function fetchModels(provider?: Provider): Promise<string[]> {
+export type ModelCatalog = { models: string[]; modelNames?: Record<string, string>; error?: string };
+
+export async function fetchModelCatalog(provider?: Provider): Promise<ModelCatalog> {
   try {
     const res = await fetch(`/api/models${provider ? `?provider=${provider}` : ""}`);
-    if (!res.ok) throw new Error(String(res.status));
     const body = await res.json();
-    return Array.isArray(body.models) ? body.models : FALLBACK_MODELS;
-  } catch {
-    return !provider || provider === "openai" ? FALLBACK_MODELS : [];
+    if (!res.ok) throw new Error(body.error || `Could not fetch models (${res.status}).`);
+    return { models: Array.isArray(body.models) ? body.models : [], modelNames: body.modelNames };
+  } catch (err) {
+    return { models: !provider || provider === "openai" ? FALLBACK_MODELS : [], error: (err as Error).message };
   }
 }
 
@@ -160,7 +162,7 @@ export async function pushGraph(canvasId: string, nodes: unknown[], edges: unkno
   return body.updatedMs;
 }
 
-export type Provider = "openai" | "compatible" | "huggingface";
+export type Provider = "openai" | "compatible" | "huggingface" | "anthropic";
 
 export type PlatformSettings = {
   providers?: (Omit<PlatformSettings, "providers"> & { configured: boolean })[];

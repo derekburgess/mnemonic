@@ -1,6 +1,6 @@
 import type { InputData, ToolConfig } from "./types";
 
-const PROVIDERS = new Set(["openai", "compatible", "huggingface"]);
+const PROVIDERS = new Set(["openai", "compatible", "huggingface", "anthropic"]);
 const EFFORTS = new Set(["off", "minimal", "low", "medium", "high"]);
 const LOOP_MODES = new Set(["last", "all"]);
 const TOOL_KINDS = new Set(["web_search", "mcp", "custom"]);

@@ -1,3 +1,7 @@
+import { claudeModels } from "./claudeModels.js";
+import { runClaude } from "./claudeInference.js";
+import { claudeStatus } from "./claudeAuth.js";
+import { attachClaudeAuth } from "./claudeAuth.js";
 import { reviewWorkspaceChanges, acceptWorkspaceChanges, readWorkspaceChangeFile, workspaceChangesSummary } from "./workspaceChanges.js";
 import { sandboxAdvice } from "./sandboxAdvice.js";
 import { event, sanitize, sanitizeJsonText, sanitizeTraceContext, redactText, errorDetail, type EmitEvent } from "./events.js";
@@ -100,21 +104,24 @@ app.post("/api/local-inference/chat/completions", async (req, res) => {
   } catch (err) { res.status(400).json({ error: { message: (err as Error).message } }); }
 });
 
-app.get("/api/settings", (req, res) => {
+const providerSettings = async (provider?: Provider) => publicSettings(provider, (await claudeStatus()).connected);
+
+app.get("/api/settings", async (req, res) => {
   const provider = req.query.provider as Provider | undefined;
   if (provider && !PROVIDERS.includes(provider)) return res.status(400).json({ error: "Unknown provider" });
-  res.json(publicSettings(provider));
+  res.json(await providerSettings(provider));
 });
 
-app.post("/api/settings", (req, res) => {
+app.post("/api/settings", async (req, res) => {
   const { apiKey, baseUrl, provider, runLocally } = req.body ?? {};
   if (runLocally !== undefined && typeof runLocally !== "boolean") return res.status(400).json({ error: "runLocally must be a boolean" });
   if (apiKey !== undefined && typeof apiKey !== "string") {
     return res.status(400).json({ error: "apiKey must be a string" });
   }
-  if (provider !== undefined && !["openai", "compatible", "huggingface"].includes(provider)) {
+  if (provider !== undefined && !PROVIDERS.includes(provider)) {
     return res.status(400).json({ error: "Unknown provider" });
   }
+  if (provider === "anthropic" && (apiKey !== undefined || baseUrl !== undefined || runLocally !== undefined)) return res.status(400).json({ error: "Connect Anthropic through Claude Code in Settings." });
   if (baseUrl) {
     try {
       const url = new URL(baseUrl);
@@ -128,7 +135,7 @@ app.post("/api/settings", (req, res) => {
       ...(baseUrl !== undefined ? { baseUrl: String(baseUrl) } : {}),
       ...(provider !== undefined ? { provider: provider as Provider } : {}),
     }, false);
-    res.json(publicSettings(provider));
+    res.json(await providerSettings(provider));
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
@@ -137,6 +144,15 @@ app.post("/api/settings", (req, res) => {
 app.get("/api/models", async (req, res) => {
   const provider = (req.query.provider ?? readSettings().provider ?? "openai") as Provider;
   if (!PROVIDERS.includes(provider)) return res.status(400).json({ error: "Unknown provider" });
+  if (provider === "anthropic") {
+    if (!(await claudeStatus()).connected) return res.json({ models: [], modelNames: {} });
+    try {
+      const models = await claudeModels();
+      return res.json({ models: models.map(model => model.value), modelNames: Object.fromEntries(models.map(model => [model.value, model.displayName])) });
+    } catch {
+      return res.status(502).json({ error: "Could not fetch available Claude models. Check your connection in Settings > Anthropic and retry." });
+    }
+  }
   if (provider === "huggingface" && readSettings().runLocally) return res.json({ models: listLibrary().filter((model) => model.status === "Downloaded").map((model) => model.model) });
   try {
     const list = await getClient(provider).models.list();
@@ -310,8 +326,10 @@ app.post("/api/run", async (req, res) => {
   const { model, effort, input, instructions, tools: toolSpecs, maxRounds, timeoutSec, files, links, workspaces, workspaceTools, sandbox, sandboxConfig, useGpu, trace: suppliedTrace } =
     req.body ?? {};
 
-  if (typeof model !== "string" || typeof input !== "string" || !input.trim()) {
-    return res.status(400).json({ error: "model and a non-empty input are required" });
+  const hasImage = Array.isArray(files) && files.some((file) =>
+    typeof file?.mime === "string" && file.mime.startsWith("image/") && typeof file.dataUrl === "string" && file.dataUrl.length > 0);
+  if (typeof model !== "string" || typeof input !== "string" || (!input.trim() && !hasImage)) {
+    return res.status(400).json({ error: "A model and either input text or an image attachment are required." });
   }
 
   if (timeoutSec !== undefined && (typeof timeoutSec !== "number" || !Number.isFinite(timeoutSec) || timeoutSec <= 0 || timeoutSec * 1000 > 2_147_483_647)) return res.status(400).json({ error: "timeoutSec must be a positive finite duration" });
@@ -333,6 +351,7 @@ app.post("/api/run", async (req, res) => {
   const selectedProvider = req.body?.provider;
   if (selectedProvider !== undefined && !PROVIDERS.includes(selectedProvider)) return res.status(400).json({ error: "Unknown provider" });
   const credentials = resolveCredentials(selectedProvider);
+  if (credentials.provider === "anthropic" && sandbox === true) return res.status(400).json({ error: "Anthropic inference runs through Claude Code on the backend machine. Turn off Run in a sandbox for this node." });
   const managedLocal = credentials.provider === "huggingface" && !!readSettings().runLocally;
   const contained = managedLocal || sandbox === true;
   const mounts = contained ? mountsFor(roots) : [];
@@ -479,7 +498,20 @@ app.post("/api/run", async (req, res) => {
       : undefined;
 
     const localSignal = budget.signal;
-    const execute = async ({ apiKey, baseUrl }: { apiKey: string; baseUrl?: string }) => contained
+    const execute = async ({ apiKey, baseUrl }: { apiKey: string; baseUrl?: string }) => {
+      if (provider === "anthropic") {
+        const status = await budget.wait(claudeStatus());
+        if (!status.connected) throw new Error("Connect your Claude subscription in Settings > Anthropic before running this node.");
+        emit(event("proxy", "tools.preparing"));
+        const { tools, dispatch } = await budget.wait(buildTools((toolSpecs ?? []) as ToolSpec[], roots, emit, budget, workspaceTools ?? {}));
+        return runClaude({ signal: budget.signal, transport: budget.fetch, model, effort, input,
+          instructions: system || undefined, tools, dispatch,
+          maxRounds: typeof maxRounds === "number" ? maxRounds : undefined,
+          files: Array.isArray(files) ? files : undefined, links: cleanLinks, onEvent: emit,
+          onRound: (round) => { rounds.push(round); emit(event("proxy", "round.recorded", { round: rounds.length, ...round })); },
+        });
+      }
+      return contained
       ? await runContained({
           job: {
             apiKey,
@@ -530,6 +562,7 @@ app.post("/api/run", async (req, res) => {
             onRound: (round) => { rounds.push(round); emit(event("proxy", "round.recorded", { round: rounds.length, ...round })); },
           }));
         })();
+    };
     const address = server.address();
     const result = managedLocal
       ? await withLocalModel({ model, nodeId: trace.nodeId, token: credentials.source === "none" ? undefined : credentials.apiKey,
@@ -706,3 +739,5 @@ const server = app.listen(PORT, () => {
   const address = server.address();
   console.log(`[mnemonic] proxy listening on http://localhost:${typeof address === "object" && address ? address.port : PORT}`);
 });
+
+attachClaudeAuth(app, server);

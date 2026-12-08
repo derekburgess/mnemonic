@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { Effort, InputNode, LoopOutputMode, ToolConfig } from "../types";
 import { Icon } from "../icons";
@@ -22,13 +22,16 @@ const DEFAULT_TIMEOUT_SEC = 300;
 const asDuration = (seconds: number) => seconds < 60 ? `${seconds}s` : `${seconds / 60}m`;
 
 export function InputNodeView({ id, data }: NodeProps<InputNode>) {
-  const { activeNodeIds, stopNode, openSandboxConfig, providerModels, providerSettings, defaultProvider,
+  const { activeNodeIds, stopNode, openSandboxConfig, providerModels, providerModelNames, providerSettings, defaultProvider,
     currentId, workspaceCounts, updateInput: onChange, setLoop, runOne: onRun, removeNode: onDelete } = useGraphActions();
   const provider = data.provider ?? defaultProvider;
   const models = providerModels[provider] ?? [];
+  useEffect(() => {
+    if (provider === "anthropic" && !data.model && models.length) onChange(id, { model: models[0] });
+  }, [provider, data.model, models, id, onChange]);
   const localModelsRequired = provider === "huggingface" && !!providerSettings?.providers?.find((value) => value.provider === provider)?.runLocally;
   const providers = providerSettings?.providers?.filter((value) => value.configured) ?? [];
-  const providerNames = { openai: "OpenAI", compatible: "OpenAI-compatible", huggingface: "Hugging Face" };
+  const providerNames = { openai: "OpenAI", compatible: "OpenAI-compatible", huggingface: "Hugging Face", anthropic: "Anthropic" };
   const busy = activeNodeIds.includes(id) || data.status === "running";
   const collapsed = !!data.collapsed;
   const current = currentId === id;
@@ -117,20 +120,20 @@ export function InputNodeView({ id, data }: NodeProps<InputNode>) {
       </label></div>
 
       <div className="row"><label>Model
-        {models.length === 0 ? <>
+        {models.length === 0 && provider !== "anthropic" ? <>
           <input className="line nodrag" value={data.model} list={`model-options-${id}`}
             placeholder={localModelsRequired ? "Downloaded Hugging Face model ID" : "Model ID served by your local server"}
             onChange={(event) => onChange(id, { model: event.target.value })} />
           <datalist id={`model-options-${id}`}>{models.map((model) => <option key={model} value={model} />)}</datalist>
         </> : <select className="nodrag" value={data.model} onChange={(event) => onChange(id, { model: event.target.value })}>
           {(models.includes(data.model) ? models : [data.model, ...models]).map((model) => <option key={model} value={model}
-            disabled={localModelsRequired && !models.includes(model)}>{model}{localModelsRequired && !models.includes(model) ? " (not downloaded)" : ""}</option>)}
+            disabled={localModelsRequired && !models.includes(model)}>{providerModelNames[provider]?.[model] ?? model}{localModelsRequired && !models.includes(model) ? " (not downloaded)" : ""}</option>)}
         </select>}
       </label></div>
 
       {!collapsed && <>
         <div className="row">
-          <label>Thinking<select className="nodrag" value={data.effort} onChange={(event) => onChange(id, { effort: event.target.value as Effort })}>
+          <label>Thinking<select title={provider === "anthropic" ? "Off requests disabled thinking where supported; minimal uses low effort." : undefined} className="nodrag" value={data.effort} onChange={(event) => onChange(id, { effort: event.target.value as Effort })}>
             {EFFORTS.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
           </select></label>
           <label>Output N<select className="nodrag" value={data.outputs} onChange={(event) => onChange(id, { outputs: Number(event.target.value) })}>
@@ -174,7 +177,7 @@ export function InputNodeView({ id, data }: NodeProps<InputNode>) {
             onRemove={() => setTools(tools.filter((value) => value.id !== tool.id))} />)}
         </div>
 
-        <SandboxToggle onConfigure={() => openSandboxConfig(id)} required={localModelsRequired}
+        <SandboxToggle unavailable={provider === "anthropic"} onConfigure={() => openSandboxConfig(id)} required={localModelsRequired}
           on={localModelsRequired || !!data.sandbox} onChange={(value) => onChange(id, { sandbox: value })} />
         {(localModelsRequired || data.sandbox) && <SandboxRunStatus data={data} />}
         {data.error && <p className="error nodrag">{data.error}</p>}

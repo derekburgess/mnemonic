@@ -1,3 +1,4 @@
+import { ClaudeCodeSettings } from "./ClaudeCodeSettings";
 import { ResizablePanel } from "./ResizablePanel";
 import { ModelLibrary } from "./ModelLibrary";
 import { useCallback, useEffect, useState } from "react";
@@ -19,6 +20,7 @@ export function SettingsPanel({ onClose, onSaved }: SettingsPanelProps) {
       <button className="tinted tint-err" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
     </header>
     <div className="trace-list">
+      <ClaudeCodeSettings onConnectionChange={() => { void fetchSettings().then(onSaved).catch(() => {}); }} />
       {PROVIDERS.map(({ provider, label }) => <ProviderSettingsSection key={provider} provider={provider} label={label} onSaved={onSaved} />)}
     </div>
   </ResizablePanel>;

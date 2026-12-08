@@ -15,7 +15,7 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 const changed = () => listeners.forEach((listener) => listener());
 
 export function SandboxConfigPanel({ node, onClose }: { node: InputNode; onClose: () => void }) {
-  const { updateInput, providerModels, providerSettings, defaultProvider } = useGraphActions();
+  const { updateInput, providerModels, providerModelNames, providerSettings, defaultProvider } = useGraphActions();
   const state = node.data.sandboxPanel ?? {};
   const draft = state.draft ?? node.data.sandboxConfig ?? defaultSandboxText;
   const provider = state.provider ?? "openai";
@@ -86,12 +86,12 @@ export function SandboxConfigPanel({ node, onClose }: { node: InputNode; onClose
             const next = e.target.value as Provider;
             patch({ provider: next, model: next === "openai" ? "chat-latest" : providerModels[next]?.[0] ?? "" });
           }}>
-            <option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible</option><option value="huggingface">Hugging Face</option>
+            <option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible</option><option value="huggingface">Hugging Face</option><option value="anthropic">Anthropic</option>
           </select>
         </label>
         <label className="stack">Model
           {models.length ? <select value={model} disabled={busy} onChange={(e) => patch({ model: e.target.value })}>
-            {models.map((id) => <option key={id}>{id}</option>)}
+            {models.map((id) => <option key={id} value={id}>{providerModelNames[provider]?.[id] ?? id}</option>)}
           </select> : <input className="line" value={model} disabled={busy} onChange={(e) => patch({ model: e.target.value })} />}
         </label>
         <label className="stack">Instructions

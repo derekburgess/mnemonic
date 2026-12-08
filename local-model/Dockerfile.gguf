@@ -1,0 +1,8 @@
+ARG DEVICE=cpu
+FROM ghcr.io/ggml-org/llama.cpp:server@sha256:274fd90110965ee3c3bf519894745d139eb537c2ea045225c86a9fec8601a21c AS cpu
+FROM ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:e401af28fa80f68225d6190cec7e7d4c2743bb14cbfa0ec201a36abf12a4a620 AS cuda
+FROM ${DEVICE} AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+COPY worker.py gguf_runtime.py /app/
+ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["python3", "-u", "/app/worker.py"]

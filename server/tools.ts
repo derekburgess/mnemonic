@@ -135,6 +135,7 @@ export async function listMcpTools(serverUrl: string, authorization?: string, em
     const { tools } = await client.listTools({}, budget ? mcpCallOptions(undefined, budget) : undefined);
     return {
       resolvedUrl: url,
+      serverName: client.getServerVersion()?.name,
       tools: tools.map((t) => ({
         name: t.name,
         description: t.description ?? "",
@@ -154,6 +155,27 @@ const objectSchema = (schema: unknown): Record<string, unknown> => {
 
 type CallContext = { callId: string; round: number };
 export type Dispatch = (name: string, args: string, context?: CallContext) => Promise<string>;
+
+const freecadHints: Record<string, string> = {
+  execute_python: "Each call starts with fresh Python variables. Use doc = App.ActiveDocument. When creating geometry and doc is None, create a document with App.newDocument(). Read doc.Objects to inspect progress. To display a computed solid, assign it to a Part::Feature in the same call: obj = doc.addObject('Part::Feature', 'Solid'); obj.Shape = shape; doc.recompute(); print(obj.Name, obj.Shape.Volume). Reuse an existing feature when editing it. App::Part is a grouping container. Recompute and verify replacement geometry before removing an existing solid. A Python exception can leave earlier edits in place.",
+  execute_python_file: "The filepath must be readable by the FreeCAD process. For a script in a separate sandbox, pass its source to execute_python if enabled.",
+};
+
+// The bridge sends each output page as a JSON string in one MCP text block.
+// An exception inside the CAD script is delivered on stderr even when the MCP call succeeds.
+export function formatFreecadPage(content: unknown, isError: boolean): string | undefined {
+  if (!Array.isArray(content) || content.length !== 1 || content[0]?.type !== "text") return;
+  let page;
+  try { page = JSON.parse(content[0].text); } catch { return; }
+  if (typeof page?.has_more !== "boolean" || !Array.isArray(page.page)) return;
+  const stderr = page.page.filter((row: { stream?: string } | null) => row?.stream === "stderr")
+    .map((row: { text: string }) => row.text).join("");
+  const traceback = /(?:^|\n)Traceback \(most recent call last\):/.test(stderr);
+  const { error: bridgeError, ...output } = page;
+  const error = bridgeError || (traceback ? stderr.trimEnd().split("\n").at(-1) : undefined);
+  // Keep the exception visible even when older tool results are excerpted for context.
+  return JSON.stringify({ ...(error && { error }), ...(isError && { isError: true }), ...output });
+}
 
 /**
  * Turn tool nodes into Responses API tool definitions, plus a dispatcher for the ones we
@@ -201,7 +223,8 @@ export async function buildTools(
     if (spec.kind === "mcp") {
       // We are the MCP client, so private and localhost servers work; OpenAI only ever sees
       // ordinary function tools that call back into this proxy.
-      const { tools: available } = await listMcpTools(spec.serverUrl, spec.authorization, emit, budget);
+      const { tools: available, serverName } = await listMcpTools(spec.serverUrl, spec.authorization, emit, budget);
+      const freecad = serverName === "freecad-mcp-bridge";
       const wanted = spec.selectedTools?.length
         ? available.filter((t) => spec.selectedTools!.includes(t.name))
         : available;
@@ -211,7 +234,7 @@ export async function buildTools(
         tools.push({
           type: "function",
           name,
-          description: tool.description || `${tool.name} on ${spec.label}`,
+          description: [tool.description || `${tool.name} on ${spec.label}`, freecad && freecadHints[tool.name]].filter(Boolean).join(" "),
           parameters: objectSchema(tool.inputSchema),
           strict: false,
         });
@@ -225,6 +248,10 @@ export async function buildTools(
             emit ? (entry) => emit({ ...entry, detail: { ...(entry.detail as Record<string, unknown>), name, ...context } }) : undefined,
             budget,
           );
+          if (freecad) {
+            const page = formatFreecadPage(result.content, result.isError === true);
+            if (page !== undefined) return page;
+          }
           return JSON.stringify(result.isError ? { isError: true, content: result.content } : result.content ?? result);
         });
       }

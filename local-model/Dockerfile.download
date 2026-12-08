@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+RUN pip install --no-cache-dir 'huggingface_hub>=1.0,<2'
+COPY worker.py /app/
+# The library deletes each repository independently. Keep its weights inside that directory.
+ENV HF_HUB_DISABLE_SHARED_BLOBS=1 HF_HUB_DISABLE_TELEMETRY=1 HOME=/tmp
+ENTRYPOINT ["python", "-u", "/app/worker.py"]
